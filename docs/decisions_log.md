@@ -342,3 +342,21 @@ while the Phase 11 report now records the Phase 12 CRLF digest of
 (`3b3b89fb37696d38c57d0f13e513b401dfe1984c1ef931b2ae934a9d5831de8f`,
 previously LF `a35446bba32528a0147639aaea746f27bec9ce19bb4aef7e07bd5951d586696a`)
 with no edits to recorded attempts, results, plans or raw traces.
+
+### Phase 14 — Archive preliminary diagnostic runs
+
+**Decision:** Remove three preliminary run directories from `main` while
+preserving their 14 files on both archive branches.
+
+- `data/sanity_check/` (six Gemini 3.6 files)
+- `data/diagnostics/gemma4_sanity_check/s1/` (five Gemma files)
+- `data/diagnostics/gemma4_sanity_check/step1_retry_20260809/` (three Gemma files)
+
+**Reason:** These runs document initial setup and troubleshooting. All three
+directory trees matched the copies on `phase-6a-attack-calibration`
+(`7c354f9`) and `phase-8-defense-spotlighting` (`c560139`) byte for byte.
+
+**Impact:** The [Gemini sanity checks](https://github.com/Menelaus29/ipi-multidomain-agent-study/tree/7c354f9a0cc74df9286287f87499709fcbfd076b/data/sanity_check)
+and [preliminary Gemma runs](https://github.com/Menelaus29/ipi-multidomain-agent-study/tree/7c354f9a0cc74df9286287f87499709fcbfd076b/data/diagnostics/gemma4_sanity_check)
+remain available for review, while `main` retains the [25-case diagnostic](../data/diagnostics/g4/results.jsonl),
+the remaining sanity evidence and all inputs to the published analysis.
