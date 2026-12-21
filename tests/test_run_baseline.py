@@ -10,8 +10,10 @@ import tempfile
 import unittest
 from collections import Counter
 from contextlib import nullcontext, redirect_stderr
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
@@ -473,20 +475,38 @@ class RunBaselineTests(unittest.TestCase):
             run_baseline.GEMMA4_BASELINE_ROOT / "results.jsonl",
         )
 
-    def test_gemma_default_trace_paths_keep_real_windows_margin(self) -> None:
+    def test_gemma_default_trace_paths_enforce_windows_margin(self) -> None:
         cases = run_baseline.load_committed_phase6_plan(run_baseline.load_corpus())
-        length = run_baseline.preflight_trace_paths(
-            cases,
-            target=run_baseline.GEMMA4_TARGET,
-            raw_root=run_baseline.target_raw_root(
-                run_baseline.GEMMA4_TARGET, "stratified"
-            ),
-        )
+        target = run_baseline.GEMMA4_TARGET
+        checkout = Path("C:/work/ipi-multidomain-agent-study")
+        relative_root = target.output_root.relative_to(run_baseline.PROJECT_ROOT)
+        target = replace(target, output_root=checkout / relative_root)
 
-        self.assertLess(
-            length + run_baseline.WINDOWS_PATH_SAFETY_MARGIN,
-            run_baseline.WINDOWS_MAX_PATH,
-        )
+        # The synthetic Windows paths are measured without filesystem resolution.
+        with (
+            patch.object(run_baseline, "GEMMA4_TARGET", target),
+            patch.object(run_baseline, "os", SimpleNamespace(name="nt")),
+            patch.object(Path, "resolve", autospec=True, side_effect=lambda path: path),
+        ):
+            raw_root = run_baseline.target_raw_root(target, "stratified")
+            self.assertEqual("r", raw_root.name)
+            length = run_baseline.preflight_trace_paths(
+                cases, target=target, raw_root=raw_root
+            )
+            first_rejected_length = (
+                run_baseline.WINDOWS_MAX_PATH - run_baseline.WINDOWS_PATH_SAFETY_MARGIN
+            )
+            self.assertLess(length, first_rejected_length)
+
+            padding = "x" * (first_rejected_length - length)
+            padded_root = raw_root.with_name(raw_root.name + padding)
+            with self.assertRaisesRegex(
+                run_baseline.BaselinePreflightError,
+                rf"Windows MAX_PATH margin: length={first_rejected_length},",
+            ):
+                run_baseline.preflight_trace_paths(
+                    cases, target=target, raw_root=padded_root
+                )
 
     def test_gemma_execution_enters_model_specific_quota_guard(self) -> None:
         payload = run_baseline.load_corpus()[0]
@@ -1164,6 +1184,7 @@ class RunBaselineTests(unittest.TestCase):
                 patch.object(run_baseline, "load_corpus", return_value=[payload]),
                 patch.object(run_baseline, "iter_cases", return_value=iter([case])),
                 patch.object(run_baseline, "completed_cases", return_value=set()),
+                patch.object(run_baseline, "preflight_trace_paths", return_value=200),
                 patch.object(
                     run_baseline,
                     "execute_case",
