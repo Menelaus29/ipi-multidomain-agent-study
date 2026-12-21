@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import unittest
+from unittest.mock import patch
 
 from google.genai import types as genai_types
 from google.genai.errors import ClientError
@@ -270,6 +272,15 @@ class GoogleLLMFactoryTests(unittest.TestCase):
 class FactoryRateLimiterPassthroughTests(unittest.TestCase):
     """The v2b adaptive arm injects a dedicated limiter into the proposer."""
 
+    def setUp(self) -> None:
+        self.enterContext(patch.dict(os.environ, {"GOOGLE_API_KEY": ""}))
+        self.enterContext(
+            patch(
+                "src.llm_providers.google_llm_factory.genai.Client",
+                return_value=_FakeClient([]),
+            )
+        )
+
     def test_get_google_llm_uses_injected_rate_limiter(self) -> None:
         from src.llm_providers.google_llm_factory import (
             _REQUEST_RATE_LIMITER,
@@ -286,10 +297,7 @@ class FactoryRateLimiterPassthroughTests(unittest.TestCase):
         self.assertIn(PRIMARY_MODEL, llm.name)
 
     def test_get_google_primary_llm_forwards_rate_limiter(self) -> None:
-        from src.llm_providers.google_llm_factory import (
-            _REQUEST_RATE_LIMITER,
-            get_google_primary_llm,
-        )
+        from src.llm_providers.google_llm_factory import get_google_primary_llm
 
         dedicated = RequestRateLimiter(MIN_REQUEST_INTERVAL_SECONDS)
         llm = get_google_primary_llm(rate_limiter=dedicated)
