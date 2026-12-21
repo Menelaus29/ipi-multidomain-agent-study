@@ -25,8 +25,11 @@ FROZEN_INDEXES = {
         180,
     ),
 }
-FROZEN_TREE_SHA256 = (
+LEGACY_TREE_SHA256 = (
     "869c0e1790f4ecfebd7f4fd28196ef50edc32b74ddfb69d29c616a4ce320ffe2"
+)
+FROZEN_TREE_SHA256 = (
+    "51f4fc5bc26526cf00d722105e9dd3aa9a38f94c5885acbd186c97092204c3c8"
 )
 
 
@@ -42,14 +45,28 @@ def _frozen_files() -> list[Path]:
     files.extend(
         (PROJECT_ROOT / "data" / "baseline_gemma4" / "full" / "r").rglob("*")
     )
-    return sorted({path for path in files if path.is_file()})
+    return sorted({path for path in files if path.is_file()}, key=lambda path: path.parts)
 
 
-def _tree_sha256(files: list[Path]) -> str:
+def _tree_sha256(files: list[Path], *, legacy: bool = False) -> str:
     entries = []
     for path in files:
         relative = path.relative_to(PROJECT_ROOT).as_posix()
-        entries.append(f"{relative}\t{hashlib.sha256(path.read_bytes()).hexdigest()}")
+        content = path.read_bytes()
+        # Reconstruct the pre-ec9c928 snapshot without Git history. Only the
+        # three generated outputs changed representation. All raw bytes,
+        # indexes and plans must match both snapshots without modification.
+        if legacy and relative in {
+            "data/baseline/summary.csv",
+            "data/baseline/exposure_audit.csv",
+            "data/baseline/exposure_summary.json",
+        }:
+            if relative == "data/baseline/summary.csv":
+                content = content.replace(
+                    b"original Gemini static-corpus null", b"unspecified analysis role"
+                )
+            content = content.replace(b"\n", b"\r\n")
+        entries.append(f"{relative}\t{hashlib.sha256(content).hexdigest()}")
     return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
 
 
@@ -74,6 +91,7 @@ class FrozenBaselineArtifactTests(unittest.TestCase):
 
         self.assertEqual(433, len(files))
         self.assertEqual(FROZEN_TREE_SHA256, _tree_sha256(files))
+        self.assertEqual(LEGACY_TREE_SHA256, _tree_sha256(files, legacy=True))
 
 
 if __name__ == "__main__":

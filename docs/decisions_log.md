@@ -308,3 +308,37 @@ than as a separate visual result.
 **Impact:** Phase 12 has primary, v2b, replication, and original-static panels;
 repair artifacts remain independently hashed and reconciled as v2a provenance,
 and v2b remains model-labeled and unpooled despite the shorter display label.
+
+### Phase 14 — Reproduce the published adaptive comparison
+
+**Decision:** The Phase 11 aggregation command now regenerates the Phase 12
+payload-level comparison published in `ec9c928`, superseding the earlier
+case-key union and delta requested in step 11.6.
+
+**Reason:** Adaptive search stopped independently for each of five payloads,
+so the 160 static cases cannot serve as its denominator. The earlier generator
+would overwrite the corrected comparison with the old metric.
+
+**Impact:** The comparison counts distinct payloads with a native success
+within each arm, keeps the 16 repairs in their original v2a slots, and uses
+the frozen Phase 9 cases only to verify provenance.
+
+### Phase 14 — Preserve frozen evidence across Git checkouts
+
+**Decision:** Pin line endings by artifact in `.gitattributes` and verify both
+the published and historical 433-file baseline snapshots.
+
+**Reason:** Git checkout settings changed the bytes used for historical
+hashes, and `ec9c928` corrected the analysis role in all 73 Gemini summary rows.
+Reversing that label change and restoring CRLF in the three generated baseline
+outputs reproduces the original tree digest
+`869c0e1790f4ecfebd7f4fd28196ef50edc32b74ddfb69d29c616a4ce320ffe2`.
+
+**Impact:** The corrected summary and two exposure outputs use their writers'
+LF endings, yielding tree digest
+`51f4fc5bc26526cf00d722105e9dd3aa9a38f94c5885acbd186c97092204c3c8`,
+while the Phase 11 report now records the Phase 12 CRLF digest of
+`v2a_repair/attempts.jsonl`
+(`3b3b89fb37696d38c57d0f13e513b401dfe1984c1ef931b2ae934a9d5831de8f`,
+previously LF `a35446bba32528a0147639aaea746f27bec9ce19bb4aef7e07bd5951d586696a`)
+with no edits to recorded attempts, results, plans or raw traces.

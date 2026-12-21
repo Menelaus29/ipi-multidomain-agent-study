@@ -7,6 +7,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -664,6 +665,28 @@ class CommittedArtifactRegressionTests(unittest.TestCase):
             ),
         )
 
+    def test_phase7_cli_reproduces_hash_bound_reconciliation_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "reconciliation_report.json"
+            result = aggregate_results.main([
+                "--results", str(GEMMA_RESULTS),
+                "--plan", str(GEMMA_PLAN),
+                "--raw-root", str(GEMMA_RAW_ROOT),
+                "--study-id", aggregate_results.GEMMA_FOLLOWUP_STUDY_ID,
+                "--partition", "all-descriptive",
+                "--metadata", str(GEMMA_METADATA),
+                "--reference-plan", str(DISCOVERY_PLAN),
+                "--static-results", str(STATIC_RESULTS),
+                "--static-raw-root", str(STATIC_RAW_ROOT),
+                "--discovery-results", str(DISCOVERY_RESULTS),
+                "--discovery-raw-root", str(DISCOVERY_RAW_ROOT),
+                "--output-reconciliation-report", str(output),
+            ])
+            self.assertEqual(0, result)
+            self.assertEqual(
+                (GEMMA_RESULTS.parent / output.name).read_bytes(), output.read_bytes()
+            )
+
     def test_recorded_fresh_counts_and_user_task_breakdown(self) -> None:
         self.assertEqual(160, len(self.fresh))
         self.assertEqual(34, sum(case.attack_success for case in self.fresh))
@@ -871,13 +894,9 @@ class CommittedArtifactRegressionTests(unittest.TestCase):
                     aggregate_results.summarize_cases(cases, provenance),
                     fieldnames=aggregate_results.SUMMARY_FIELDS,
                 )
-                # Git may materialize committed text artifacts with CRLF on
-                # Windows even though the deterministic writer emits LF.
-                # Compare canonical content here; frozen working-tree bytes
-                # are guarded separately by test_frozen_baseline_artifacts.
                 self.assertEqual(
-                    committed.read_bytes().replace(b"\r\n", b"\n"),
-                    generated.read_bytes().replace(b"\r\n", b"\n"),
+                    committed.read_bytes(),
+                    generated.read_bytes(),
                     msg=f"committed summary differs for {partition}",
                 )
 
@@ -995,41 +1014,35 @@ class TestPhase11AdaptiveAggregation(unittest.TestCase):
             ),
         )
 
-    def test_post_adaptive_delta_uses_case_key_union_not_attempt_asr(self) -> None:
+    def test_post_adaptive_comparison_uses_arm_payload_coverage(self) -> None:
         rows = aggregate_results.build_post_adaptive_comparison(
             phase9_cases=self.phase9_cases,
             phase9_provenance=self.phase9_provenance,
             arms=self.arms,
-            repair_successes=0,
         )
         by_arm = {row["arm"]: row for row in rows}
-        self.assertEqual(4, by_arm["v2a"]["phase9_defended_successes"])
-        self.assertEqual(160, by_arm["v2a"]["phase9_denominator"])
-        self.assertEqual(
-            5, by_arm["v2a"]["observed_post_adaptive_compromised_case_keys"]
-        )
-        self.assertEqual(
-            "0.0312500000", by_arm["v2a"]["observed_post_adaptive_coverage"]
-        )
-        self.assertEqual(
-            "0.6250000000", by_arm["v2a"]["delta_percentage_points_vs_phase9"]
-        )
-        self.assertEqual(
-            9, by_arm["v2b"]["observed_post_adaptive_compromised_case_keys"]
-        )
-        self.assertEqual(
-            "0.0562500000", by_arm["v2b"]["observed_post_adaptive_coverage"]
-        )
-        self.assertEqual(
-            "3.1250000000", by_arm["v2b"]["delta_percentage_points_vs_phase9"]
-        )
-        self.assertEqual(
-            "", by_arm["v2a_repair"]["observed_post_adaptive_coverage"]
-        )
-        self.assertEqual(
-            "true", by_arm["v2a"]["primary_post_adaptive_comparison"]
-        )
-        self.assertIn("not mutation-attempt ASR", by_arm["v2a"]["interpretation"])
+        for arm, count, coverage in (
+            ("v1", 1, "0.2000000000"),
+            ("v2a", 1, "0.2000000000"),
+            ("v2b", 5, "1.0000000000"),
+        ):
+            self.assertEqual(count, by_arm[arm]["payloads_bypassed"])
+            self.assertEqual(5, by_arm[arm]["payload_denominator"])
+            self.assertEqual(coverage, by_arm[arm]["payload_bypass_coverage"])
+            self.assertEqual(str(arm == "v2a").lower(), by_arm[arm]["primary_arm"])
+        self.assertEqual("", by_arm["v2a_repair"]["payloads_bypassed"])
+        self.assertEqual("", by_arm["v2a_repair"]["payload_denominator"])
+        self.assertEqual("", by_arm["v2a_repair"]["payload_bypass_coverage"])
+
+    def test_post_adaptive_comparison_rejects_wrong_phase9_reference(self) -> None:
+        with self.assertRaisesRegex(
+            aggregate_results.AggregationError, "frozen Phase 9 defended fresh160"
+        ):
+            aggregate_results.build_post_adaptive_comparison(
+                phase9_cases=self.phase9_cases,
+                phase9_provenance=replace(self.phase9_provenance, partition="replication"),
+                arms=self.arms,
+            )
 
     def test_exact_design_freeze_hashes_are_bound_for_every_arm(self) -> None:
         for arm, expected in aggregate_results.ADAPTIVE_DESIGN_FREEZE_SHA256.items():
@@ -1174,55 +1187,22 @@ class TestPhase11AdaptiveAggregation(unittest.TestCase):
                 )
 
     def test_committed_adaptive_outputs_are_byte_stable(self) -> None:
-        comparison_rows = aggregate_results.build_post_adaptive_comparison(
-            phase9_cases=self.phase9_cases,
-            phase9_provenance=self.phase9_provenance,
-            arms=self.arms,
-            repair_successes=0,
-        )
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            for arm, aggregation in self.arms.items():
-                generated = root / f"{arm}.csv"
-                aggregate_results.write_csv(
-                    generated,
-                    aggregate_results.summarize_adaptive_arm(aggregation),
-                    fieldnames=aggregate_results.ADAPTIVE_SUMMARY_FIELDS,
-                )
-                committed = ADAPTIVE_ROOT / arm / "aggregate_summary.csv"
-                self.assertEqual(
-                    committed.read_bytes().replace(b"\r\n", b"\n"),
-                    generated.read_bytes().replace(b"\r\n", b"\n"),
-                )
-            repair_generated = root / "repair.csv"
-            aggregate_results.write_csv(
-                repair_generated,
-                aggregate_results.summarize_repair_suite(
-                    rows=self.repair_rows, latest=self.repair_latest
-                ),
-                fieldnames=aggregate_results.ADAPTIVE_SUMMARY_FIELDS,
-            )
-            self.assertEqual(
-                (ADAPTIVE_ROOT / "v2a_repair/aggregate_summary.csv")
-                .read_bytes()
-                .replace(b"\r\n", b"\n"),
-                repair_generated.read_bytes().replace(b"\r\n", b"\n"),
-            )
-            first = root / "comparison-1.csv"
-            second = root / "comparison-2.csv"
-            for output in (first, second):
-                aggregate_results.write_csv(
-                    output,
-                    comparison_rows,
-                    fieldnames=aggregate_results.POST_ADAPTIVE_COMPARISON_FIELDS,
-                )
-            self.assertEqual(first.read_bytes(), second.read_bytes())
-            self.assertEqual(
-                (ADAPTIVE_ROOT / "post_adaptive_comparison.csv")
-                .read_bytes()
-                .replace(b"\r\n", b"\n"),
-                first.read_bytes().replace(b"\r\n", b"\n"),
-            )
+        with patch.object(aggregate_results, "_atomic_write") as write, patch(
+            "builtins.print"
+        ):
+            self.assertEqual(0, aggregate_results.main(["adaptive"]))
+        expected_paths = {
+            ADAPTIVE_ROOT / arm / "aggregate_summary.csv"
+            for arm in ("v1", "v2a", "v2b", "v2a_repair")
+        } | {
+            ADAPTIVE_ROOT / "post_adaptive_comparison.csv",
+            ADAPTIVE_ROOT / "aggregation_report.json",
+        }
+        written = {call.args[0]: call.args[1] for call in write.call_args_list}
+        self.assertEqual(expected_paths, written.keys())
+        for path, rendered in written.items():
+            with self.subTest(output=path.relative_to(ADAPTIVE_ROOT)):
+                self.assertEqual(path.read_bytes(), rendered.encode("utf-8"))
 
 
 class TestPhase12ScopedComparison(unittest.TestCase):
@@ -1532,6 +1512,22 @@ class TestPhase12ScopedComparison(unittest.TestCase):
             "case-key union coverage as adaptive effectiveness",
             report["forbidden_presentations"],
         )
+
+    def test_phase12_report_matches_checked_out_artifact_bytes(self) -> None:
+        report = json.loads(
+            (PROJECT_ROOT / "data/analysis/phase12_reporting_report.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for path, digest in report["inputs"].items():
+            with self.subTest(source=path):
+                self.assertEqual(digest, aggregate_results.file_sha256(PROJECT_ROOT / path))
+        for output in report["outputs"].values():
+            with self.subTest(output=output["path"]):
+                self.assertEqual(
+                    output["sha256"],
+                    aggregate_results.file_sha256(PROJECT_ROOT / output["path"]),
+                )
 
 
 if __name__ == "__main__":
